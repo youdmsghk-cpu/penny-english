@@ -4,7 +4,7 @@
 정해진 퀴즈가 아니라 **리안과 영어로 계속 주고받는 채팅형 대화**가 중심이고, 스크립트·단어장·교정 노트·연습 달력이 함께 들어 있습니다.
 
 - 모바일 퍼스트 (390×844 기준 설계, 최대 폭 430px)
-- 홈 화면에 설치(PWA) 가능
+- 홈 화면에 설치(PWA) 가능 — manifest·아이콘·서비스 워커 포함
 - 대화는 Gemini API, 키가 없으면 미리 준비된 **연습(데모) 대화**로 이어짐
 
 ## 화면
@@ -113,7 +113,7 @@ python3 scripts/e2e-check.py          # BASE_URL 로 포트 지정 가능
 ```
 
 > 이 저장소의 `scripts/e2e-check.py`는 Python Playwright를 씁니다(`pip install playwright && playwright install chromium`).
-> 결과: **25/25 통과**. 대표 스크린샷은 `docs/screenshot-freetalk.jpg`.
+> 결과: **26/26 통과** (서비스 워커 등록 포함). 대표 스크린샷은 `docs/screenshot-freetalk.jpg`.
 
 ## 폴더 구조
 
@@ -142,6 +142,7 @@ src/
     store.ts              localStorage 훅
     hooks.ts              단어장·연습 상태 훅
 public/icons/             192/512/maskable/apple 아이콘
+public/sw.js              서비스 워커(오프라인·설치)
 scripts/make-icons.py     아이콘 생성
 scripts/e2e-check.py      모바일 E2E 점검
 ```

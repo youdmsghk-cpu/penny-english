@@ -232,6 +232,16 @@ def run(page: Page) -> None:
     page.wait_for_timeout(350)
     check("새로고침 후 도장 유지", page.locator(".day.today.stamped").count() == 1)
 
+    # 16. 서비스 워커 등록 (홈 화면 설치 조건)
+    try:
+        page.wait_for_function(
+            "async () => (await navigator.serviceWorker.getRegistrations()).length > 0",
+            timeout=8000,
+        )
+        check("서비스 워커 등록", True)
+    except Exception as exc:  # noqa: BLE001
+        check("서비스 워커 등록", False, repr(exc))
+
     talk_tab(page)
     page.wait_for_timeout(300)
 

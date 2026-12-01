@@ -8,6 +8,7 @@ import { usePractice } from "@/lib/hooks";
 import { CalendarTab } from "./CalendarTab";
 import { FreetalkTab } from "./FreetalkTab";
 import { NotesTab } from "./NotesTab";
+import { PwaRegister } from "./PwaRegister";
 import { ScriptsTab } from "./ScriptsTab";
 import { ToastProvider } from "./Toast";
 import { VocabTab } from "./VocabTab";
@@ -67,6 +68,7 @@ function Shell() {
 export function PennyApp() {
   return (
     <ToastProvider>
+      <PwaRegister />
       <Shell />
     </ToastProvider>
   );
