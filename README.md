@@ -96,6 +96,7 @@ GEMINI_API_KEY=발급받은_키
 - `reply_en`은 1~2문장(리액션 + 질문 1개), 초급자용 쉬운 영어
 - `correction_*`는 내가 방금 말한 문장에 대한 부드러운 교정. 틀린 게 없으면 `praise_ko`로 칭찬
 - `hint_*`는 다음 답변용 추천 답안 (💡 힌트 보기)
+- 같은 IP에서 1분에 40회를 넘기면 `429 too_many_requests` (Gemini 비용·오남용 방지)
 
 ## 검증
 

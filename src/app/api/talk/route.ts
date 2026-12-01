@@ -165,7 +165,33 @@ function demoResponse(input: TalkRequest, notice: string) {
 const DEMO_NOTICE =
   "지금은 미리 준비된 연습 대화로 답하고 있어요. GEMINI_API_KEY를 넣으면 리안의 진짜 AI 대화가 켜져요.";
 
+/** 가벼운 호출 제한 — 한 사람이 1분에 40번 넘게 부르지 못하게 한다. */
+const WINDOW_MS = 60_000;
+const MAX_CALLS = 40;
+const callLog = new Map<string, { count: number; resetAt: number }>();
+
+function allowedCaller(request: Request): boolean {
+  const forwarded = request.headers.get("x-forwarded-for") ?? "";
+  const ip = forwarded.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "local";
+  const now = Date.now();
+  const record = callLog.get(ip);
+  if (!record || now > record.resetAt) {
+    if (callLog.size > 500) callLog.clear();
+    callLog.set(ip, { count: 1, resetAt: now + WINDOW_MS });
+    return true;
+  }
+  record.count += 1;
+  return record.count <= MAX_CALLS;
+}
+
 export async function POST(request: Request) {
+  if (!allowedCaller(request)) {
+    return NextResponse.json(
+      { ok: false, code: "too_many_requests", message: "잠깐 쉬었다가 다시 보내 주세요. 대화 요청이 너무 많아요." },
+      { status: 429 },
+    );
+  }
+
   let body: unknown;
   try {
     body = await request.json();
