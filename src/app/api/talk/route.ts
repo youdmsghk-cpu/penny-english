@@ -395,7 +395,7 @@ export async function POST(request: Request) {
   const sawQuota = trace.some((t) => t.status === 429);
   const sawBusy = trace.some((t) => t.status === 503);
   const QUOTA_NOTICE =
-    "오늘 무료 AI 대화 한도(Gemini 모델당 하루 20회)를 다 썼어요. 한도는 매일 초기화되니 내일부터 다시 진짜 AI 대화가 돼요.";
+    "오늘 무료 AI 대화 한도(모델당 하루 20회)를 다 썼어요. 한도는 태평양 자정(한국시간 오후 5시)에 새로 채워져요.";
 
   if (lastErrorType) {
     if (sawQuota) return demo(QUOTA_NOTICE);
