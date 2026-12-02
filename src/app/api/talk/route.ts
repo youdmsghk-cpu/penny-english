@@ -10,10 +10,10 @@ export const maxDuration = 60;
 // 2.5-flash·2.0-flash는 신규 사용자에게 404(NOT_FOUND)로 막혀 2026-12 기준 후보에서 뺐다.
 // 실제 응답 메시지가 안내하는 현행 모델은 gemini-3.8 계열이다.
 const DEFAULT_MODELS = [
-  "gemini-3.8-flash",
   "gemini-3-flash-preview",
   "gemini-flash-latest",
-  "gemini-3.8",
+  "gemini-3.8-flash",
+  "gemini-3.8-pro",
 ];
 
 const MODEL_LIST = process.env.GEMINI_MODEL?.trim()
@@ -82,7 +82,15 @@ type GeminiResponse = {
     finishReason?: string;
   }[];
   promptFeedback?: { blockReason?: string };
-  error?: { message?: string; status?: string; code?: number };
+  error?: {
+    message?: string;
+    status?: string;
+    code?: number;
+    details?: {
+      "@type"?: string;
+      violations?: { quotaId?: string; quotaValue?: string; quotaMetric?: string }[];
+    }[];
+  };
 };
 
 type TalkRequest = {
@@ -362,7 +370,15 @@ export async function POST(request: Request) {
     lastStatus = response.status;
     lastPayload = payload;
     const apiMessage = payload?.error?.message ?? "";
-    trace.push({ model, status: response.status, error: payload?.error?.status ?? null, message: apiMessage.slice(0, 120) });
+    trace.push({
+      model,
+      status: response.status,
+      error: payload?.error?.status ?? null,
+      message: apiMessage.slice(0, 120),
+      quota: payload?.error?.details
+        ?.flatMap((d) => d.violations ?? [])
+        .map((v) => `${v.quotaId ?? v.quotaMetric ?? "?"}=${v.quotaValue ?? "?"}`),
+    });
     console.log(
       `[talk] ${model} status=${response.status} ${payload?.error?.status ?? ""} ${apiMessage.slice(0, 200)}`,
     );
