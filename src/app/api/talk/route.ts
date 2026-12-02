@@ -72,9 +72,11 @@ const RESPONSE_SCHEMA = {
   required: ["reply_en", "reply_ko", "correction_en", "correction_tip_ko", "vocab_suggestions"],
 } as const;
 
+type GeminiPart = { text?: string; thought?: boolean };
+
 type GeminiResponse = {
   candidates?: {
-    content?: { parts?: { text?: string }[] };
+    content?: { parts?: GeminiPart[] };
     finishReason?: string;
   }[];
   promptFeedback?: { blockReason?: string };
@@ -118,6 +120,24 @@ function stripCodeFence(text: string): string {
   return fenced ? fenced[1].trim() : trimmed;
 }
 
+/** 본문만 합친다. Gemini 3는 생각(thought) 파트를 함께 보내 JSON이 깨지므로 빼야 한다. */
+function candidateText(payload: GeminiResponse | null): string {
+  const parts = payload?.candidates?.[0]?.content?.parts ?? [];
+  return parts
+    .filter((p) => !p.thought)
+    .map((p) => p.text ?? "")
+    .join("")
+    .trim();
+}
+
+function thoughtText(payload: GeminiResponse | null): string {
+  const parts = payload?.candidates?.[0]?.content?.parts ?? [];
+  return parts
+    .filter((p) => p.thought)
+    .map((p) => p.text ?? "")
+    .join("");
+}
+
 function asString(value: unknown, max: number): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
@@ -149,7 +169,7 @@ function coerceReply(parsed: unknown): TalkReply | null {
   };
 }
 
-function demoResponse(input: TalkRequest, notice: string) {
+function demoResponse(input: TalkRequest, notice: string, debug?: unknown) {
   const pennyTurns = input.history.filter((h) => h.role === "penny").length;
   const reply =
     input.mode === "start" ? demoOpener(input.topic) : demoReply(input.topic, input.message, pennyTurns);
@@ -159,6 +179,7 @@ function demoResponse(input: TalkRequest, notice: string) {
     model: null,
     notice,
     reply,
+    ...(debug ? { debug } : {}),
   });
 }
 
@@ -210,9 +231,14 @@ export async function POST(request: Request) {
     );
   }
 
+  // 진단용: 요청에 x-talk-debug: 1 을 붙이면 모델별 시도 결과가 응답에 함께 온다.
+  const wantsDebug = request.headers.get("x-talk-debug") === "1";
+  const trace: Record<string, unknown>[] = [];
+  const demo = (notice: string) => demoResponse(input, notice, wantsDebug ? trace : undefined);
+
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
-    return demoResponse(input, DEMO_NOTICE);
+    return demo(DEMO_NOTICE);
   }
 
   const contents: { role: "user" | "model"; parts: { text: string }[] }[] = [];
@@ -281,6 +307,7 @@ export async function POST(request: Request) {
       });
     } catch (error) {
       lastErrorType = error instanceof Error && error.name === "TimeoutError" ? "timeout" : "unreachable";
+      trace.push({ model, error: lastErrorType });
       continue;
     }
 
@@ -299,7 +326,7 @@ export async function POST(request: Request) {
 
       // JSON이 그대로 쓸 수 있는 답일 때만 성공으로 본다. 잘렸거나 깨졌으면 다음 모델로 넘어간다.
       const candidate = payload?.candidates?.[0];
-      const rawText = candidate?.content?.parts?.map((p) => p.text ?? "").join("").trim() ?? "";
+      const rawText = candidateText(payload);
       let usable = false;
       if (rawText) {
         try {
@@ -309,6 +336,14 @@ export async function POST(request: Request) {
           usable = false;
         }
       }
+      trace.push({
+        model,
+        status: response.status,
+        finish: candidate?.finishReason ?? null,
+        chars: rawText.length,
+        thoughtChars: thoughtText(payload).length,
+        json: usable,
+      });
       console.log(
         `[talk] ${model} status=200 finish=${candidate?.finishReason ?? "-"} chars=${rawText.length} json=${usable}`,
       );
@@ -325,12 +360,12 @@ export async function POST(request: Request) {
     lastStatus = response.status;
     lastPayload = payload;
     const apiMessage = payload?.error?.message ?? "";
+    trace.push({ model, status: response.status, error: payload?.error?.status ?? null, message: apiMessage.slice(0, 120) });
     console.log(
       `[talk] ${model} status=${response.status} ${payload?.error?.status ?? ""} ${apiMessage.slice(0, 200)}`,
     );
     if (response.status === 400 && /API key/i.test(apiMessage)) {
-      return demoResponse(
-        input,
+      return demo(
         "Gemini API 키가 올바르지 않아 연습 대화로 답하고 있어요. Vercel의 GEMINI_API_KEY를 확인해 주세요.",
       );
     }
@@ -341,8 +376,7 @@ export async function POST(request: Request) {
   }
 
   if (lastErrorType) {
-    return demoResponse(
-      input,
+    return demo(
       lastErrorType === "timeout"
         ? "AI 응답이 늦어서 연습 대화로 답했어요. 잠시 후 다시 보내 보세요."
         : "AI 서버에 연결하지 못해 연습 대화로 답했어요.",
@@ -351,31 +385,30 @@ export async function POST(request: Request) {
 
   if (lastStatus !== 200 || !lastPayload) {
     if (lastStatus === 429) {
-      return demoResponse(input, "AI 사용량 한도를 잠시 넘어서 연습 대화로 답했어요.");
+      return demo("AI 사용량 한도를 잠시 넘어서 연습 대화로 답했어요.");
     }
-    return demoResponse(input, `AI 응답을 받지 못해 연습 대화로 답했어요(코드 ${lastStatus || 503}).`);
+    return demo(`AI 응답을 받지 못해 연습 대화로 답했어요(코드 ${lastStatus || 503}).`);
   }
 
   if (lastPayload.promptFeedback?.blockReason) {
-    return demoResponse(input, "이 이야기는 AI가 답하기 어려워해서 연습 대화로 답했어요.");
+    return demo("이 이야기는 AI가 답하기 어려워해서 연습 대화로 답했어요.");
   }
 
-  const candidate = lastPayload.candidates?.[0];
-  const rawText = candidate?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-  if (!rawText.trim()) {
-    return demoResponse(input, "AI가 빈 답을 보내서 연습 대화로 답했어요. 다시 보내 보세요.");
+  const rawText = candidateText(lastPayload);
+  if (!rawText) {
+    return demo("AI가 빈 답을 보내서 연습 대화로 답했어요. 다시 보내 보세요.");
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(stripCodeFence(rawText));
   } catch {
-    return demoResponse(input, "AI 답을 정리하지 못해 연습 대화로 답했어요.");
+    return demo("AI 답을 정리하지 못해 연습 대화로 답했어요.");
   }
 
   const reply = coerceReply(parsed);
   if (!reply) {
-    return demoResponse(input, "AI 답이 비어 있어서 연습 대화로 답했어요.");
+    return demo("AI 답이 비어 있어서 연습 대화로 답했어요.");
   }
 
   // 대화 시작일 때는 교정 카드를 쓰지 않는다.
@@ -391,5 +424,6 @@ export async function POST(request: Request) {
     model: succeededModel,
     notice: null,
     reply,
+    ...(wantsDebug ? { debug: trace } : {}),
   });
 }
