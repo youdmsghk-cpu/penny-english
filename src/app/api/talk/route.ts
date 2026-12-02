@@ -13,7 +13,6 @@ const DEFAULT_MODELS = [
   "gemini-3-flash-preview",
   "gemini-flash-latest",
   "gemini-3.8-flash",
-  "gemini-3.8-pro",
 ];
 
 const MODEL_LIST = process.env.GEMINI_MODEL?.trim()
@@ -313,7 +312,7 @@ export async function POST(request: Request) {
           },
         }),
         cache: "no-store",
-        signal: AbortSignal.timeout(20_000),
+        signal: AbortSignal.timeout(15_000),
       });
     } catch (error) {
       lastErrorType = error instanceof Error && error.name === "TimeoutError" ? "timeout" : "unreachable";
@@ -393,7 +392,13 @@ export async function POST(request: Request) {
     break;
   }
 
+  const sawQuota = trace.some((t) => t.status === 429);
+  const sawBusy = trace.some((t) => t.status === 503);
+  const QUOTA_NOTICE =
+    "오늘 무료 AI 대화 한도(Gemini 모델당 하루 20회)를 다 썼어요. 한도는 매일 초기화되니 내일부터 다시 진짜 AI 대화가 돼요.";
+
   if (lastErrorType) {
+    if (sawQuota) return demo(QUOTA_NOTICE);
     return demo(
       lastErrorType === "timeout"
         ? "AI 응답이 늦어서 연습 대화로 답했어요. 잠시 후 다시 보내 보세요."
@@ -402,15 +407,9 @@ export async function POST(request: Request) {
   }
 
   if (lastStatus !== 200 || !lastPayload) {
-    // 마지막 시도의 상태만 보면 404가 남아 원인을 오해하므로, 실제로 겪은 실패를 우선해 안내한다.
-    const sawQuota = trace.some((t) => t.status === 429);
-    const sawBusy = trace.some((t) => t.status === 503);
-    if (sawQuota) {
-      return demo("AI 사용량 한도를 잠시 넘어서 연습 대화로 답했어요. 잠시 후 다시 보내 보세요.");
-    }
-    if (sawBusy) {
-      return demo("AI 서버가 잠시 붐벼서 연습 대화로 답했어요. 잠시 후 다시 보내 보세요.");
-    }
+    // 마지막 시도의 상태만 보면 404·타임아웃이 남아 원인을 오해하므로, 실제로 겪은 실패를 우선해 안내한다.
+    if (sawQuota) return demo(QUOTA_NOTICE);
+    if (sawBusy) return demo("AI 서버가 잠시 붐벼서 연습 대화로 답했어요. 잠시 후 다시 보내 보세요.");
     return demo(`AI 응답을 받지 못해 연습 대화로 답했어요(코드 ${lastStatus || 503}).`);
   }
 
