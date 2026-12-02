@@ -7,11 +7,13 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+// 2.5-flash·2.0-flash는 신규 사용자에게 404(NOT_FOUND)로 막혀 2026-12 기준 후보에서 뺐다.
+// 실제 응답 메시지가 안내하는 현행 모델은 gemini-3.8 계열이다.
 const DEFAULT_MODELS = [
+  "gemini-3.8-flash",
   "gemini-3-flash-preview",
-  "gemini-2.5-flash",
   "gemini-flash-latest",
-  "gemini-2.0-flash",
+  "gemini-3.8",
 ];
 
 const MODEL_LIST = process.env.GEMINI_MODEL?.trim()
@@ -384,8 +386,14 @@ export async function POST(request: Request) {
   }
 
   if (lastStatus !== 200 || !lastPayload) {
-    if (lastStatus === 429) {
-      return demo("AI 사용량 한도를 잠시 넘어서 연습 대화로 답했어요.");
+    // 마지막 시도의 상태만 보면 404가 남아 원인을 오해하므로, 실제로 겪은 실패를 우선해 안내한다.
+    const sawQuota = trace.some((t) => t.status === 429);
+    const sawBusy = trace.some((t) => t.status === 503);
+    if (sawQuota) {
+      return demo("AI 사용량 한도를 잠시 넘어서 연습 대화로 답했어요. 잠시 후 다시 보내 보세요.");
+    }
+    if (sawBusy) {
+      return demo("AI 서버가 잠시 붐벼서 연습 대화로 답했어요. 잠시 후 다시 보내 보세요.");
     }
     return demo(`AI 응답을 받지 못해 연습 대화로 답했어요(코드 ${lastStatus || 503}).`);
   }
