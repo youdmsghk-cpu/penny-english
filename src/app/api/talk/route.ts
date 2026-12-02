@@ -240,11 +240,21 @@ export async function POST(request: Request) {
   let lastPayload: GeminiResponse | null = null;
   let lastErrorType: "timeout" | "unreachable" | null = null;
   let succeededModel: string | null = null;
+  let parseFails = 0;
 
   for (const model of MODEL_LIST) {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model,
     )}:generateContent`;
+
+    // Gemini 3 이상은 thinking이 기본 켜짐(HIGH). 생각 토큰이 maxOutputTokens를 잡아먹어
+    // JSON 답이 잘리므로 낮은 단계로 둔다. Gemini 2.5 이하는 thinkingBudget 0.
+    const thinkingConfig =
+      model.startsWith("gemini-3") || model.startsWith("gemini-4")
+        ? { thinkingLevel: "low" }
+        : model.startsWith("gemini-2.5")
+          ? { thinkingBudget: 0 }
+          : null;
 
     let response: Response;
     try {
@@ -260,9 +270,10 @@ export async function POST(request: Request) {
           generationConfig: {
             temperature: 0.8,
             topP: 0.95,
-            maxOutputTokens: 900,
+            maxOutputTokens: 2048,
             responseMimeType: "application/json",
             responseSchema: RESPONSE_SCHEMA,
+            ...(thinkingConfig ? { thinkingConfig } : {}),
           },
         }),
         cache: "no-store",
@@ -284,14 +295,39 @@ export async function POST(request: Request) {
     if (response.ok) {
       lastPayload = payload;
       lastStatus = response.status;
-      succeededModel = model;
       lastErrorType = null;
-      break;
+
+      // JSON이 그대로 쓸 수 있는 답일 때만 성공으로 본다. 잘렸거나 깨졌으면 다음 모델로 넘어간다.
+      const candidate = payload?.candidates?.[0];
+      const rawText = candidate?.content?.parts?.map((p) => p.text ?? "").join("").trim() ?? "";
+      let usable = false;
+      if (rawText) {
+        try {
+          JSON.parse(stripCodeFence(rawText));
+          usable = true;
+        } catch {
+          usable = false;
+        }
+      }
+      console.log(
+        `[talk] ${model} status=200 finish=${candidate?.finishReason ?? "-"} chars=${rawText.length} json=${usable}`,
+      );
+      if (usable) {
+        succeededModel = model;
+        break;
+      }
+      // 잘린 답이면 모델 하나만 더 시도하고 그만둔다(함수 시간 제한 보호).
+      parseFails += 1;
+      if (parseFails >= 2) break;
+      continue;
     }
 
     lastStatus = response.status;
     lastPayload = payload;
     const apiMessage = payload?.error?.message ?? "";
+    console.log(
+      `[talk] ${model} status=${response.status} ${payload?.error?.status ?? ""} ${apiMessage.slice(0, 200)}`,
+    );
     if (response.status === 400 && /API key/i.test(apiMessage)) {
       return demoResponse(
         input,
